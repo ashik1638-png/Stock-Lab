@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Stock Signal</title>
+<link rel="manifest" href="manifest.json">
+<style>
+:root{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display",Inter,Arial,sans-serif;background:#f5f7fb;color:#101828}
+*{box-sizing:border-box}body{margin:0;background:#f5f7fb}
+header{padding:calc(18px + env(safe-area-inset-top)) 18px 18px;background:#111827;color:white}
+h1{margin:0;font-size:28px}header p{margin:6px 0 0;color:#cbd5e1}
+main{max-width:760px;margin:auto;padding:16px}
+.search{display:flex;gap:8px;margin-bottom:14px}
+input,button,select{font:inherit;border-radius:14px;border:1px solid #d0d5dd;padding:13px;background:white}
+input{flex:1;min-width:0}button{background:#111827;color:white;border:0;font-weight:700}
+.card{background:white;border-radius:20px;padding:16px;margin:12px 0;box-shadow:0 2px 12px #10182812}
+.price{font-size:34px;font-weight:800}.muted{color:#667085}.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+.metric{background:#f8fafc;border-radius:14px;padding:12px}.metric b{display:block;font-size:20px;margin-top:3px}
+.signal{font-size:25px;font-weight:900}.buy{color:#067647}.sell{color:#b42318}.hold{color:#475467}
+canvas{width:100%;height:260px;display:block}
+small{color:#667085}
+</style>
+</head>
+<body>
+<header><h1>📈 Stock Signal</h1><p>Simple market research dashboard</p></header>
+<main>
+<div class="search">
+<input id="ticker" value="AAPL" placeholder="Search ticker: AAPL, TSLA, NVDA">
+<button onclick="loadStock()">Search</button>
+</div>
+<div class="card">
+<div id="name" class="muted">Loading...</div>
+<div id="price" class="price">—</div>
+<div id="change" class="muted">—</div>
+</div>
+<div class="card">
+<h3>Signal</h3>
+<div id="signal" class="signal hold">Loading…</div>
+<p id="prob" class="muted"></p>
+<div class="grid">
+<div class="metric">RSI<b id="rsi">—</b></div>
+<div class="metric">Trend<b id="trend">—</b></div>
+<div class="metric">SMA 20<b id="sma20">—</b></div>
+<div class="metric">SMA 50<b id="sma50">—</b></div>
+</div>
+</div>
+<div class="card">
+<h3>Price history</h3><canvas id="chart"></canvas>
+<small>Demo browser version. Data source: Stooq CSV. Signals are educational, not financial advice.</small>
+</div>
+<div class="card">
+<h3>How the signal works</h3>
+<p class="muted">This lightweight iPhone version uses price momentum, moving averages and RSI to produce a simple BUY / HOLD / SELL research signal. It is not a guaranteed prediction.</p>
+</div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+function sma(a,n){return a.length<n?null:a.slice(-n).reduce((x,y)=>x+y,0)/n}
+function rsi(a,n=14){if(a.length<n+1)return null;let g=0,l=0;for(let i=a.length-n;i<a.length;i++){let d=a[i]-a[i-1];g+=Math.max(d,0);l+=Math.max(-d,0)}return l===0?100:100-100/(1+g/l)}
+function draw(prices){let c=$("chart"),dpr=devicePixelRatio||1,w=c.clientWidth,h=260;c.width=w*dpr;c.height=h*dpr;let x=c.getContext("2d");x.scale(dpr,dpr);x.clearRect(0,0,w,h);let mn=Math.min(...prices),mx=Math.max(...prices),pad=12;x.beginPath();prices.forEach((p,i)=>{let xx=pad+i*(w-2*pad)/(prices.length-1),yy=h-pad-(p-mn)/(mx-mn||1)*(h-2*pad);i?x.lineTo(xx,yy):x.moveTo(xx,yy)});x.strokeStyle="#111827";x.lineWidth=2;x.stroke()}
+async function loadStock(){
+ let t=$("ticker").value.trim().toUpperCase(); if(!t)return;
+ $("name").textContent=t+" • loading…";
+ try{
+  // Stooq symbol format for US stocks is ticker.us
+  let url="https://stooq.com/q/d/l/?s="+encodeURIComponent(t.toLowerCase()+".us")+"&d1=20240101&d2=20991231&i=d";
+  let res=await fetch(url); if(!res.ok)throw Error("Network error");
+  let txt=await res.text(); let rows=txt.trim().split(/\r?\n/).slice(1).map(r=>r.split(","));
+  if(!rows.length||rows[0].length<6)throw Error("Ticker not found");
+  let data=rows.map(r=>({date:r[0],close:+r[4]})).filter(x=>Number.isFinite(x.close));
+  if(data.length<60)throw Error("Not enough history");
+  let p=data.map(x=>x.close), last=p.at(-1), prev=p.at(-2), s20=sma(p,20),s50=sma(p,50), rr=rsi(p);
+  let momentum=(last/prev-1), trend=last>s20&&s20>s50;
+  let score=0.5+(trend?.15:-.15)+(rr<35?.15:rr>70?-.15:0)+(momentum>0?.05:-.05);
+  score=Math.max(0.05,Math.min(.95,score));
+  let sig=score>=.65?"BUY":score<=.35?"SELL":"HOLD";
+  $("name").textContent=t+" • daily data";$("price").textContent="$"+last.toFixed(2);
+  $("change").textContent=((last/prev-1)*100).toFixed(2)+"% today";
+  $("signal").textContent=sig;$("signal").className="signal "+sig.toLowerCase();
+  $("prob").textContent="Estimated upward-move score: "+(score*100).toFixed(0)+"%";
+  $("rsi").textContent=rr.toFixed(1);$("sma20").textContent="$"+s20.toFixed(2);$("sma50").textContent="$"+s50.toFixed(2);
+  $("trend").textContent=trend?"Bullish":"Mixed";
+  draw(p.slice(-120));
+ }catch(e){$("name").textContent=t;$("price").textContent="Unable to load";$("change").textContent=e.message}
+}
+$("ticker").addEventListener("keydown",e=>{if(e.key==="Enter")loadStock()});
+loadStock();
+</script>
+</body>
+</html>
